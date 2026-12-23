@@ -439,10 +439,10 @@ function size(){
 const px=()=>Math.min(W*.3,260), who=()=>ANIMALS[me];
 function addPole(){
   const last=G.poles.at(-1),n=last?last.n+1:1;if(n>GOAL)return;
-  const gap=220-n*2,HH=far?640:H,lift=(H-HH)/2,lo=lift+gap/2+50,hi=lift+HH-GROUND-gap/2-40;
+  const gap=220-n*2+(world===3?30:0),HH=far?640:H,lift=(H-HH)/2,lo=lift+gap/2+50,hi=lift+HH-GROUND-gap/2-40;
   let y=lo+G.rnd()*(hi-lo);
   if(last)y=Math.max(last.y-190,Math.min(last.y+190,y));
-  G.poles.push({x:last?last.x+SPACE:far?px()+520:Math.max(W,px()+380)+40,y:Math.max(lo,Math.min(hi,y)),gap,want:gap,n,done:false,broken:false,mob:world===3&&n>1?{k:n%2?'bat':'spider',gone:0,shot:false}:null});
+  G.poles.push({x:last?last.x+SPACE:far?px()+520:Math.max(W,px()+380)+40,y:Math.max(lo,Math.min(hi,y)),gap,want:gap,n,done:false,broken:false,mob:world===3&&n%5===3?{k:'bat',gone:0}:world===3&&n%5===0?{k:'spider',gone:0,shot:false}:null});
 }
 function start(){
   if(far){
@@ -542,7 +542,7 @@ function flap(){
   if(G.mode==='ready'&&(two||far)&&G.count>0)return;
   if(G.mode==='ready'){G.mode='play';while(G.poles.length<5)addPole()}
   if(G.mode!=='play'||G.ride||G.dash)return;
-  G.v=-FLY[who().fly].v*WORLDS[world].v*(G.fx?.kind==='drift'?.62:1)*(G.webbed>0?.8:1);G.wing=1;G.webbed=Math.max(0,G.webbed-.55);
+  G.v=-FLY[who().fly].v*WORLDS[world].v*(G.fx?.kind==='drift'?.62:1)*(G.webbed>0?.9:1);G.wing=1;G.webbed=Math.max(0,G.webbed-.55);
   if(G.fx?.kind==='echo'){
     for(const p of G.poles.filter(p=>!p.done).slice(0,2)){p.want=Math.min(H-GROUND-90,p.want+45);p.y=Math.max(p.want/2+30,Math.min(H-GROUND-p.want/2-30,p.y))}
     G.drops.push({wave:1,x:px()+30,y:G.y,vx:260,vy:0,r:12,t:.8,g:0});tone('sine',[2400,1800],.08,0,.06);
@@ -723,12 +723,12 @@ function cave(x,sp,dt){
   for(const p of G.poles){
     const m=p.mob;if(!m)continue;if(m.gone){m.gone+=dt;continue}
     const[mx,my]=mobAt(p);
-    if(m.k==='bat'&&Math.abs(mx-x)<36&&Math.abs(my-G.y)<34&&me_!=='Bat'&&!safe){m.gone=.01;G.v=G.y<my?-250:200;G.note={s:'Bumped a bat!',t:.9};tone('sine',[2600,1500],.12,0,.08)}
-    if(m.k==='spider'&&!m.shot&&mx<x+320&&mx>x+90){m.shot=true;const T=(mx-x)/330;G.webs.push({x:mx,y:my+18,vx:-330,vy:Math.max(-260,Math.min(520,(G.y-my)/T))});tone('sawtooth',[900,250],.12,0,.05)}
+    if(m.k==='bat'&&Math.abs(mx-x)<36&&Math.abs(my-G.y)<34&&me_!=='Bat'&&!safe){m.gone=.01;G.v=G.y<my?-150:110;G.note={s:'Bumped a bat!',t:.9};tone('sine',[2600,1500],.12,0,.08)}
+    if(m.k==='spider'&&!m.shot&&mx<x+320&&mx>x+90){m.shot=true;const T=(mx-x)/220;G.webs.push({x:mx,y:my+18,vx:-220,vy:Math.max(-260,Math.min(520,(G.y-my)/T))});tone('sawtooth',[900,250],.12,0,.05)}
   }
   for(const w of G.webs){
     w.x+=w.vx*dt;w.y+=w.vy*dt;
-    if(Math.abs(w.x-x)<30&&Math.abs(w.y-G.y)<30){w.x=-999;if(!safe&&me_!=='Spider'){G.webbed=2.2;G.note={s:'Tangled! Tap fast to get free',t:1.2};tone('triangle',[300,120],.2,0,.12)}}
+    if(Math.abs(w.x-x)<30&&Math.abs(w.y-G.y)<30){w.x=-999;if(!safe&&me_!=='Spider'){G.webbed=1.3;G.note={s:'Tangled! Tap fast to get free',t:1.2};tone('triangle',[300,120],.2,0,.12)}}
   }
   G.webs=G.webs.filter(w=>w.x>-60);G.webbed=Math.max(0,G.webbed-dt);
 }
