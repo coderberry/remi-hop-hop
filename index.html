@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Remi's Hop Hop Animal</title>
-<meta name="claude:search" content="Hop Hop Animal is a one-button flying game for one player, or for two racing side by side on one screen, or racing from two houses with a shared race code. Pick one of ten blocky animals, tap to flap through gaps between candy-striped poles, and use each animal's special power, such as an ice slide, rainbow ride or water blast. Passing 20 poles unlocks a new animal, with fifteen to collect. Bright, cute block-art look; a flappy-style arcade game for kids.">
+<meta name="claude:search" content="Hop Hop Animal is a one-button flying game for one player, or for two racing side by side on one screen, or up to six racing online with a shared race code. Pick one of ten blocky animals, tap to flap through gaps between candy-striped poles, and use each animal's special power, such as an ice slide, rainbow ride or water blast. Passing 20 poles unlocks a new animal, with fifteen to collect. Bright, cute block-art look; a flappy-style arcade game for kids.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="apple-touch-icon" href="apple-touch-icon.png?v=2">
 <link rel="icon" type="image/png" href="icon-192.png?v=2">
@@ -62,8 +62,28 @@ h1{margin:0;font-size:clamp(44px,9vw,68px);line-height:1;font-weight:800;color:#
 #power[data-on=true],#power2[data-on=true]{background:var(--gold);font-weight:800;font-size:24px;box-shadow:0 5px 0 #a87400}
 #mute{position:fixed;right:12px;top:12px;background:#fff;border-radius:10px;padding:4px 16px;font-size:15px}
 </style>
+<style>
+#lobby>div{width:min(420px,100%);background:#fff;border-radius:14px;padding:20px;text-align:center;box-shadow:0 8px 0 #1d7f95}
+#lobby h2{margin:0;font-size:32px;line-height:1.1;font-weight:800}
+#lobby p{margin:8px 0 14px}
+#crowd{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:16px;font-size:15px;line-height:1.2}
+#crowd div{background:#d8f3f6;border-radius:8px;padding:4px 4px 8px}
+#crowd .me{background:var(--gold)}
+#crowd canvas,#ranks canvas{display:block;width:72px;height:72px;margin:auto}
+#lobby .go:disabled{background:#bccdd3;box-shadow:none;color:#12394a;cursor:default}
+#lobby .plain{background:none;text-decoration:underline;padding:8px 16px;margin-top:10px}
+#ranks{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:4px;font-size:16px}
+#ranks li{display:flex;align-items:center;gap:8px;background:#eef9fb;border-radius:8px;padding:2px 12px 2px 4px}
+#ranks .me{background:var(--gold)}
+#ranks canvas{width:40px;height:40px;margin:0}
+#ranks b{margin-left:auto}
+</style>
+<section id="lobby" class="screen" hidden><div>
+<h2 id="room"></h2><p id="say" role="status"></p><div id="crowd"></div>
+<button class="go" id="letsgo">Go!</button><br><button class="plain" id="leave">Leave</button>
+</div></section>
 <section id="end" class="screen" hidden><div id="card" role="status">
-<h2 id="msg"></h2><canvas id="face" width="300" height="300"></canvas><p id="sub"></p>
+<h2 id="msg"></h2><canvas id="face" width="300" height="300"></canvas><p id="sub"></p><ol id="ranks" hidden></ol>
 <button class="go" id="again"></button><br><button class="plain" id="back">Choose an animal</button>
 </div></section>
 <button id="power" hidden tabindex="-1"></button><button id="power2" hidden tabindex="-1"></button>
@@ -71,7 +91,7 @@ h1{margin:0;font-size:clamp(44px,9vw,68px);line-height:1;font-weight:800;color:#
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.2/dist/umd/supabase.js"></script>
 <script>
 {
-// ---- Playing live from two houses needs a Supabase project. Paste its URL and its publishable key here.
+// ---- Playing live online needs a Supabase project. Paste its URL and its publishable key here.
 // Left empty, "2 houses" falls back to racing the same course and comparing times.
 const SUPABASE_URL='https://idkciatsdxjmseozegqy.supabase.co';
 const SUPABASE_KEY='sb_publishable_aOcBCXGgVobcTDXNB9oOdg_HLJl11lV';
@@ -303,11 +323,10 @@ function addPole(){
   G.poles.push({x:last?last.x+SPACE:far?px()+520:Math.max(W,px()+380)+40,y:Math.max(lo,Math.min(hi,y)),gap,want:gap,n,done:false,broken:false});
 }
 function start(){
-  if(net&&net.ready&&!$('menu').hidden){hangUp();menuText();return}
   if(far){
-    if(!/^\d{4}$/.test($('code').value)){$('tip').textContent='Type a race code with 4 numbers. Both houses need the same one.';$('code').focus();return}
+    if(!/^\d{4}$/.test($('code').value)){$('tip').textContent='Type a race code with 4 numbers. Everyone needs the same one.';$('code').focus();return}
     seed=+$('code').value*7919+13;save('code',$('code').value);
-    if(ONLINE){if(net&&net.code!==$('code').value)hangUp();if(net)net.ready||sayHello();else dial();return}
+    if(ONLINE){if(net&&net.code!==$('code').value)hangUp();if(net)enterLobby();else dial();return}
   }else seed=Math.random()*1e9|0;
   open_();
   // both houses start when the clock reaches the next half minute
@@ -319,58 +338,79 @@ function open_(){
   use(0);$('menu').hidden=$('end').hidden=$('mute').hidden=true;document.activeElement?.blur();
 }
 // a bump in a race costs time: back up a little, then carry on inside a bubble
+const MAX=6; // the free Supabase plan carries about 100 messages a second, counting every copy delivered
 let net=null;
 const num=(v,lo,hi)=>Math.max(lo,Math.min(hi,Number(v)||0));
-function waiting(on){
-  $('play').textContent=on?'Waiting... tap to stop':'Start the race';$('again').textContent=on?'Waiting for them...':'Race again';
-  if(on)$('tip').textContent='Waiting for the other house to type '+$('code').value+' and press start.';
-}
-function hangUp(){if(!net)return;clearInterval(net.hello);net.db.removeAllChannels();net.db.realtime.disconnect();net=null}
+function hangUp(){if(!net)return;clearInterval(net.hello);if(net.up)tell('bye',{});const n=net;net=null;$('lobby').hidden=true;setTimeout(()=>{n.db.removeAllChannels();n.db.realtime.disconnect()},150)}
 const tell=(event,payload)=>net&&net.ch.send({type:'broadcast',event,payload:{id:net.id,a:P[0].me,...payload}});
-function sayHello(){
-  net.ready=true;net.over=false;waiting(true);clearInterval(net.hello);
-  const hi=()=>{if(net?.up)tell('hello',{})};hi();net.hello=setInterval(hi,700);
-}
-// whoever we hear first with this code is the other player; anyone else is ignored
+const inLobby=()=>Object.values(net.all).filter(o=>o.ready&&Date.now()-o.seen<3000).sort((a,b)=>a.id<b.id?-1:1);
+// remember everyone we hear on this code, by id
 function meet(m){
-  if(!net||!m||typeof m.id!=='string'||m.id===net.id)return false;
-  if(net.peer&&net.peer.id!==m.id&&Date.now()-net.peer.seen<6000)return false;
-  if(!net.peer||net.peer.id!==m.id)net.peer={id:m.id,y:320,d:0,s:0,k:0,sy:320,sd:0};
-  net.peer.a=ANIMALS[m.a]?m.a:0;net.peer.seen=Date.now();return true;
+  if(!net||!m||typeof m.id!=='string'||m.id.length>12||m.id===net.id)return null;
+  if(!net.all[m.id]){if(Object.keys(net.all).length>30)return null;net.all[m.id]={id:m.id,ready:false,y:320,d:0,s:0,k:0,sy:320,sd:0}}
+  const o=net.all[m.id];o.a=ANIMALS[m.a]?+m.a:0;o.seen=Date.now();return o;
 }
-function goLive(sd,ms){
-  clearInterval(net.hello);net.ready=false;Object.assign(net.peer,{y:320,d:0,s:0,sy:320,sd:0});
-  seed=sd|0;use(0);open_();G.at=Date.now()+ms;G.count=ms/1000;
+function enterLobby(){
+  net.ready=true;$('menu').hidden=$('end').hidden=$('power').hidden=true;$('mute').hidden=$('lobby').hidden=false;$('room').textContent='Race '+net.code;
+  clearInterval(net.hello);const hi=()=>{if(net?.up)tell('hello',{});drawLobby()};hi();net.hello=setInterval(hi,700);
+}
+function drawLobby(){
+  if(!net||!net.ready)return;
+  const o=inLobby(),racing=Object.values(net.all).some(q=>q.racing&&Date.now()-q.seen<3000),full=o.filter(q=>q.id<net.id).length>=MAX;
+  $('say').textContent=!net.up?(net.bad?"Can't connect right now. Still trying...":'Connecting...'):full?'This race is full. Try another code.':racing?'A race is on. You can join the next one!':o.length?'Press Go when everyone is here.':'Waiting for friends to join with code '+net.code+'.';
+  $('letsgo').disabled=!o.length||full||racing||!net.up;
+  const list=[{me:1,a:P[0].me},...o.slice(0,MAX-1)],key=list.map(q=>q.a).join();
+  if(net.key===key)return;net.key=key; // only redraw when someone joins or leaves
+  $('crowd').innerHTML=list.map(q=>`<div class="${q.me?'me':''}"><canvas width="144" height="144"></canvas>${q.me?'You':ANIMALS[q.a].n}</div>`).join('');
+  $('crowd').querySelectorAll('canvas').forEach((c,i)=>portrait(c,list[i].a));
+}
+function goLive(m){
+  clearInterval(net.hello);net.ready=false;net.key='';net.best=null;net.by=m.id;
+  net.racers=m.ids.filter(i=>i!==net.id&&net.all[i]).map(i=>Object.assign(net.all[i],{y:320,d:0,s:0,sy:320,sd:0,ready:false,racing:true,left:false}));
+  seed=m.seed|0;use(0);$('lobby').hidden=true;open_();G.at=Date.now()+m.ms;G.count=m.ms/1000;
+}
+function sayGo(){
+  if(!net||!net.ready||$('letsgo').disabled)return;
+  const ids=[net.id,...inLobby().map(o=>o.id)].slice(0,MAX),sd=Math.random()*1e9|0,t=Date.now()+4000,mine=net;
+  const send=()=>net===mine&&net.by===net.id&&tell('go',{seed:sd,ms:t-Date.now(),ids});
+  goLive({id:net.id,seed:sd,ms:4000,ids});send();for(const w of[250,700])setTimeout(send,w);
 }
 function dial(){
   const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
-  const ch=db.channel('hop-hop-'+$('code').value,{config:{broadcast:{self:false}}});
-  const mine=net={db,ch,id:Math.random().toString(36).slice(2,12),peer:null,up:false,ready:false,over:false,code:$('code').value};
-  const on=(e,f)=>ch.on('broadcast',{event:e},({payload:m})=>{if(net===mine&&meet(m))f(m)});
-  on('hello',m=>{
-    if(!net.ready)return;tell('hello',{});
-    // the smaller id starts the race for both, so they never both do it
-    if(net.id<m.id){const sd=Math.random()*1e9|0,t=Date.now()+4000;tell('go',{seed:sd,ms:4000});for(const w of[250,700])setTimeout(()=>net===mine&&tell('go',{seed:sd,ms:t-Date.now()}),w);goLive(sd,4000)}
+  const ch=db.channel('hop-hop2-'+$('code').value,{config:{broadcast:{self:false}}});
+  const mine=net={db,ch,id:Math.random().toString(36).slice(2,12),all:{},racers:[],best:null,by:'',key:'',up:false,bad:false,ready:false,code:$('code').value};
+  const on=(e,f)=>ch.on('broadcast',{event:e},({payload:m})=>{if(net!==mine)return;const o=meet(m);if(o)f(m,o)});
+  on('hello',(m,o)=>{o.ready=true;o.racing=false;drawLobby()});
+  on('bye',(m,o)=>{o.ready=o.racing=false;o.left=true;o.seen=0;drawLobby()});
+  on('go',m=>{
+    if(!Array.isArray(m.ids)||!m.ids.includes(net.id))return;
+    // if two people press Go together, everyone follows the one with the smaller id
+    const early=G.mode==='ready'&&G.count>0&&net.racers.length&&m.id<net.by;
+    if(net.ready||early)goLive({id:m.id,seed:num(m.seed,0,1e9),ms:num(m.ms,500,5000),ids:m.ids.filter(i=>typeof i==='string').slice(0,MAX)});
   });
-  on('go',m=>{if(net.ready)goLive(num(m.seed,0,1e9),num(m.ms,500,5000))});
-  on('move',m=>{Object.assign(net.peer,{y:num(m.y,-400,1100),d:num(m.d,-2000,20000),s:num(m.s,0,GOAL),k:m.k?1:0})});
-  on('win',m=>{
-    const t=num(m.t,1,9999);net.peer.s=GOAL;
-    if(G.mode==='play'||G.mode==='crash'){Object.assign(G,{mode:'lost',end:0});liveOver(false)}
-    else if((G.mode==='win'||G.mode==='over')&&!net.over&&t<G.time){net.over=true;if(G.mode==='over')liveOver(false)}
+  on('move',(m,o)=>{o.racing=true;o.ready=false;Object.assign(o,{y:num(m.y,-400,1100),d:num(m.d,-2000,20000),s:num(m.s,0,GOAL),k:m.k?1:0});if(net.ready)drawLobby()});
+  on('win',(m,o)=>{
+    o.racing=false;if(net.ready||!net.racers.includes(o))return;
+    const t=num(m.t,1,9999);o.s=GOAL;
+    if(!net.best||t<net.best.t){net.best={t,o};if(G.mode==='play'||G.mode==='crash'){Object.assign(G,{mode:'lost',end:0});tell('done',{s:G.score})}if(G.mode==='lost'||G.mode==='over')liveOver()}
   });
+  on('done',(m,o)=>{o.racing=false;o.s=num(m.s,0,GOAL);if(!$('end').hidden)liveOver()});
   ch.subscribe(st=>{
     if(net!==mine)return;
-    if(st==='SUBSCRIBED'){net.up=true;tell('hello',{})}
-    else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'){net.up=false;if(net.ready)$('tip').textContent="Can't connect right now. Still trying..."}
+    if(st==='SUBSCRIBED'){net.up=true;net.bad=false;if(net.ready)tell('hello',{})}
+    else if(st==='CHANNEL_ERROR'||st==='TIMED_OUT'){net.up=false;net.bad=true}
+    drawLobby();
   });
-  sayHello();
+  enterLobby();
 }
-function liveOver(iWon){
-  const them=ANIMALS[net.peer.a].n;net.over=net.over||!iWon;if(iWon)speak(who(),.12);
-  $('msg').textContent=iWon?'You win!':them+' wins!';
-  $('sub').textContent=iWon?'You got past all 20 poles first. '+them+' got to '+net.peer.s+'.':'You got to '+G.score+'. So close! Race again?';$('again').textContent='Race again';
-  portrait($('face'),iWon?me:net.peer.a);G.mode=G.mode==='lost'?'lost':'over';$('end').hidden=$('mute').hidden=false;$('power').hidden=true;$('again').focus({preventScroll:true});
+function liveOver(){
+  const first=$('end').hidden,iWon=!net.best.o;if(iWon&&first)speak(who(),.12);
+  const list=[{me:1,a:me,s:G.score},...net.racers.map(o=>({a:o.a,s:o.s,left:o.left,win:o===net.best.o}))].sort((a,b)=>(b.win||0)-(a.win||0)||b.s-a.s);
+  if(iWon)list.sort((a,b)=>(b.me||0)-(a.me||0)||b.s-a.s);
+  $('msg').textContent=iWon?'You win!':ANIMALS[net.best.o.a].n+' wins!';$('sub').textContent=iWon?'You got past all 20 poles first.':'Good race! Want to go again?';$('again').textContent='Race again';
+  $('ranks').innerHTML=list.map(q=>`<li class="${q.me?'me':''}"><canvas width="80" height="80"></canvas>${q.me?'You':ANIMALS[q.a].n}<b>${q.s}${q.left?' (left)':''}</b></li>`).join('');
+  $('ranks').querySelectorAll('canvas').forEach((c,i)=>portrait(c,list[i].a));$('ranks').hidden=$('face').hidden=false;$('face').hidden=list.length>3;
+  portrait($('face'),iWon?me:net.best.o.a);if(G.mode!=='lost')G.mode='over';$('end').hidden=$('mute').hidden=false;$('power').hidden=true;if(first)$('again').focus({preventScroll:true});
 }
 function getUp(){
   const next=G.poles.find(p=>!p.done&&!p.broken),d=next?Math.max(0,px()+250-next.x):0;for(const p of G.poles)p.x+=d;G.dist-=d;
@@ -422,7 +462,7 @@ function powerLabel(){
 }
 function crash(){G.mode='crash';G.end=.9;G.v=-300;G.slow=0;tone('square',[260,70],.35,0,.07);if(!two&&!far&&G.score>best){best=G.score;save('best',best)}}
 function win(){
-  G.mode='win';G.end=1.8;if(two)Object.assign(P[1-cur].G,{mode:'lost',end:0});else if(far){G.time=(Date.now()-G.at)/1000;tell('win',{t:G.time})}else{best=GOAL;save('best',best)}G.ride=G.dash=null;G.slow=0;
+  G.mode='win';G.end=1.8;if(two)Object.assign(P[1-cur].G,{mode:'lost',end:0});else if(far){G.time=(Date.now()-G.at)/1000;if(net){if(!net.best||G.time<net.best.t)net.best={t:G.time};tell('win',{t:G.time})}}else{best=GOAL;save('best',best)}G.ride=G.dash=null;G.slow=0;
   [523,659,784,659,784,1047].forEach((f,i)=>tone('triangle',[f,f],i===5?.4:.12,i*.13,.15));
   for(let i=0;i<90;i++)G.bits.push({x:Math.random()*W,y:-Math.random()*H*.6,s:90+Math.random()*160,r:Math.random()*6,c:['#d92b4b','#ffc933','#fff','#7a4fd0'][i%4]});
 }
@@ -437,7 +477,7 @@ function farOver(){
   portrait($('face'),me);G.mode='over';$('end').hidden=$('mute').hidden=false;$('power').hidden=true;$('again').focus({preventScroll:true});
 }
 function finish(){
-  if(far)return G.mode!=='win'?getUp():net?liveOver(!net.over):farOver();
+  if(far)return G.mode!=='win'?getUp():net?liveOver():farOver();
   if(two)return G.mode==='win'?raceOver():getUp();
   const w=G.mode==='win';let show=me;G.next=me;
   if(w&&isOpen(ANIMALS.length-1)){$('msg').textContent='You win again!';$('sub').textContent='You have unlocked the whole zoo.';$('again').textContent='Play again'}
@@ -491,11 +531,14 @@ function step(dt){
   if(G.ride&&fx==='zzz'&&Math.random()<dt*7)G.drops.push({z:1,x:x+20,y:G.y-26,vx:-30,vy:-50,r:14+Math.random()*10,t:1.2,g:-10});
   if(G.dash&&Math.random()<dt*60)G.drops.push({chunk:1,c:'#ffffffcc',x:x-30,y:G.y-20+Math.random()*40,vx:-500,vy:0,r:5,t:.3,g:0});
   if(G.drops){for(const d of G.drops){d.x+=d.vx*dt;d.y+=d.vy*dt;d.vy+=(d.g??700)*dt;d.t-=dt}G.drops=G.drops.filter(d=>d.t>0)}
-  if(far&&net?.peer&&(G.mode==='play'||G.mode==='crash')){
-    const o=net.peer,lift=(H-640)/2;
-    if((G.sent+=real)>.08){G.sent=0;tell('move',{y:Math.round(G.y-lift),d:Math.round(G.dist),s:G.score,k:G.wing>.3?1:0})}
-    // glide the other player smoothly between the messages we hear
-    o.sd+=(o.d-o.sd)*Math.min(1,real*7);o.sy+=(o.y-o.sy)*Math.min(1,real*12);
+  if(far&&net&&(G.mode==='play'||G.mode==='crash')){
+    const n=net.racers.length+1;
+    // more racers means fewer messages from each, to stay inside the plan's limit
+    if((G.sent+=real)>Math.max(.08,n*n/80)){G.sent=0;tell('move',{y:Math.round(G.y-(H-640)/2),d:Math.round(G.dist),s:G.score,k:G.wing>.3?1:0})}
+    for(const o of net.racers){
+      const v=Date.now()-o.seen<1500?SPEED*(ANIMALS[o.a].speed||1):0;if(o.d>0)o.d+=v*real; // keep them flying between messages
+      o.sd+=(o.d-o.sd)*Math.min(1,real*7);o.sy+=(o.y-o.sy)*Math.min(1,real*(n>3?6:12));
+    }
   }
   if(G.end>0&&(G.end-=real)<=0)finish();
 }
@@ -553,9 +596,9 @@ function draw(){
       else{ctx.fillStyle=d.c;ctx.fillRect(d.x-r,d.y-r,r*2,r*2);if(!d.chunk){ctx.fillStyle='#ffffff88';ctx.fillRect(d.x-r,d.y-r,r,r)}}
     }
     ctx.globalAlpha=1;
-    if(far&&net?.peer&&G.mode!=='ready'){
-      const o=net.peer,x=px()+o.sd-G.dist;
-      if(x>-50&&x<W+50){ctx.save();ctx.globalAlpha=.55;ctx.translate(x,o.sy+(H-640)/2);animal(ctx,ANIMALS[o.a],{k:o.k?.8:.1,t:G.t});ctx.restore()}
+    if(far&&net&&G.mode!=='ready')for(const o of net.racers){
+      const x=px()+o.sd-G.dist;if(o.left||x<-50||x>W+50)continue;
+      ctx.save();ctx.globalAlpha=.55;ctx.translate(x,o.sy+(H-640)/2);animal(ctx,ANIMALS[o.a],{k:o.k?.8:.1,t:G.t});ctx.restore();
     }
     ctx.save();ctx.translate(px(),G.y);
     if(G.slow>0){ctx.strokeStyle='#ffffffaa';ctx.lineWidth=4;ctx.strokeRect(-42,-46,84,84)}
@@ -567,8 +610,11 @@ function draw(){
     const text=(s,y,z)=>{ctx.font='800 '+z+'px "Baloo 2",sans-serif';ctx.lineWidth=z/5;ctx.strokeText(s,W/2,y);ctx.fillText(s,W/2,y)};
     if(two&&G.mode==='ready'){text(String(Math.max(1,Math.ceil(G.count))),H*.3,110);text(a.p[0],H*.62,28);text(cur?'Tap this side, or up and right arrows':'Tap this side, or keys W and D',H*.62+36,19);text('Player '+(cur+1),48,36)}
     else if(far&&net){
-      if(G.mode==='ready'){text(String(Math.max(1,Math.ceil(G.count))),H*.27,100);text('You are racing '+ANIMALS[net.peer.a].n+'!',48,30);text('Power: '+a.p[0],H*.62,26)}
-      else{text('You: '+G.score+' / '+GOAL,48,40);text(Date.now()-net.peer.seen>6000&&G.mode!=='lost'&&G.mode!=='over'?'The other player left':ANIMALS[net.peer.a].n+': '+net.peer.s,92,26);if(G.mode==='crash')text('Oops! Back in a second',H*.3,28)}
+      const o=net.racers[0],n=net.racers.length+1,rank=net.racers.filter(q=>q.s>G.score).length;
+      if(G.mode==='ready'){text(String(Math.max(1,Math.ceil(G.count))),H*.27,100);text(n>2?n+' animals are racing!':'You are racing '+ANIMALS[o.a].n+'!',48,30);text('Power: '+a.p[0],H*.62,26)}
+      else{text('You: '+G.score+' / '+GOAL,48,40);
+        text(net.racers.every(q=>q.left||Date.now()-q.seen>6000)&&G.mode!=='lost'&&G.mode!=='over'?'Everyone else left':n>2?['1st','2nd','3rd','4th','5th','6th'][rank]+' of '+n:ANIMALS[o.a].n+': '+o.s,92,26);
+        if(G.mode==='crash')text('Oops! Back in a second',H*.3,28)}
     }
     else if(far&&G.mode==='ready'){text(String(Math.max(1,Math.ceil(G.count))),H*.27,100);text('Race '+$('code').value,48,36);text('Get ready! Power: '+a.p[0],H*.62,24);text('The other house starts at the same time',H*.62+34,18)}
     else if(far){text('Poles: '+G.score+' / '+GOAL,48,40);const t=G.mode==='win'||G.mode==='over'?G.time:(Date.now()-G.at)/1000;text(t.toFixed(1),92,26);if(G.mode==='crash')text('Oops! Back in a second',H*.3,28)}
@@ -591,21 +637,22 @@ function loop(now){
 // ---- Menu ----
 function menuText(){
   const a=ANIMALS[P[choosing].me];
-  $('play').textContent=two||far?'Start the race':'Play as '+a.n;
-  $('tip').textContent=a.n+"'s power: "+a.p[0]+'. '+(far?ONLINE?'Both type the same code and press start. First past 20 poles wins!':'Both type the same code, then press start. Fastest time wins!':two?'First past 20 poles wins the race!':'Get past 20 poles to '+(isOpen(ANIMALS.length-1)?'win!':'unlock a new animal.'));
+  $('play').textContent=far&&ONLINE?'Join the race':two||far?'Start the race':'Play as '+a.n;
+  $('tip').textContent=a.n+"'s power: "+a.p[0]+'. '+(far?ONLINE?'Everyone types the same code and joins. Up to 6 can race!':'Both type the same code, then press start. Fastest time wins!':two?'First past 20 poles wins the race!':'Get past 20 poles to '+(isOpen(ANIMALS.length-1)?'win!':'unlock a new animal.'));
   $('one').setAttribute('aria-pressed',!two&&!far);$('houses').setAttribute('aria-pressed',far);$('codes').hidden=!far;$('duo').setAttribute('aria-pressed',two);$('who').hidden=!two;
   ['p1','p2'].forEach((id,i)=>{$(id).textContent='Player '+(i+1)+': '+ANIMALS[P[i].me].n;$(id).setAttribute('aria-pressed',choosing===i)});
   [...$('pick').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===P[choosing].me));
 }
 function menu(){
-  hangUp();use(0);fresh();G.mode='menu';P[1].G.mode='off';choosing=0;size();$('end').hidden=$('power').hidden=$('power2').hidden=true;$('menu').hidden=$('mute').hidden=false;
+  hangUp();$('ranks').hidden=true;$('face').hidden=false;use(0);fresh();G.mode='menu';P[1].G.mode='off';choosing=0;size();$('end').hidden=$('power').hidden=$('power2').hidden=true;$('menu').hidden=$('mute').hidden=false;
   $('pick').innerHTML=ANIMALS.map((a,i)=>`<button data-i="${i}" ${isOpen(i)?'':'disabled aria-label="Locked animal"'}><canvas width="144" height="144"></canvas>${isOpen(i)?a.n:'Locked'}</button>`).join('');
   document.querySelectorAll('#pick canvas').forEach((c,i)=>portrait(c,i,!isOpen(i)));menuText();
 }
 function setMe(i,pl=0){P[pl].me=i;save(pl?'me2':'me',i);use(0)}
 $('pick').onclick=e=>{const b=e.target.closest('button');if(!b||b.disabled)return;hangUp();setMe(+b.dataset.i,choosing);menuText();speak(ANIMALS[P[choosing].me],.12)};
 const players=(t,f)=>()=>{hangUp();two=t;far=f;choosing=0;save('two',t?'1':'');save('far',f?'1':'');menuText()};
-$('one').onclick=players(false,false);$('duo').onclick=players(true,false);$('houses').onclick=players(false,true);
+$('one').onclick=players(false,false);$('duo').onclick=players(true,false);$('houses').onclick=players(false,true);if(ONLINE)$('houses').textContent='Online';
+$('letsgo').onclick=sayGo;$('leave').onclick=menu;addEventListener('pagehide',()=>{if(net?.up)tell('bye',{})});
 const newCode=()=>String(1000+Math.floor(Math.random()*9000));
 $('code').value=load('code','')||newCode();
 $('newcode').onclick=()=>{hangUp();$('code').value=newCode();save('code',$('code').value);menuText()};
@@ -618,7 +665,7 @@ const as=(i,f)=>{use(i);f();use(0)};
 cv.addEventListener('pointerdown',e=>{e.preventDefault();const v=P[1].view;as(two&&(v.X0?e.clientX>v.X0:e.clientY>v.Y0)?1:0,flap)});
 ['power','power2'].forEach((id,i)=>$(id).addEventListener('pointerdown',e=>{e.preventDefault();as(i,power)}));
 addEventListener('keydown',e=>{
-  if(!$('menu').hidden||!$('end').hidden)return;
+  if(!$('menu').hidden||!$('end').hidden||!$('lobby').hidden)return;
   // alone: space or up flaps, X or right uses the power. Racing: W and D against up and right.
   const k={Space:[0,flap],KeyW:[0,flap],KeyX:[0,power],KeyD:[0,power],ArrowUp:[two?1:0,flap],ArrowRight:[two?1:0,power]}[e.code];
   if(k){e.preventDefault();if(!e.repeat)as(...k)}
